@@ -391,7 +391,7 @@ document.querySelectorAll(".fl").forEach(
 
 // (1) Link model Teachable Machine (Export Model > TensorFlow.js > Upload).
 //     Contoh: "https://teachablemachine.withgoogle.com/models/AbCdEf123/"
-const MODEL_URL = "TEMPEL_LINK_MODEL_DI_SINI";
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/PFiBzsQW9/";
 
 // (2) Daftar tong. "id" HARUS sama dengan TONG_ID di sketch Wokwi.
 const TONG = [
