@@ -1183,3 +1183,28 @@ tr.bad td {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== Kategori "belum terlatih" ===== */
+#astats {
+  grid-template-columns: repeat(4, 1fr);
+}
+.stat:nth-child(4) {
+  border-color: var(--y);
+  background: color-mix(in srgb, var(--y) 14%, transparent);
+}
+@media (max-width: 720px) {
+  #astats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.pill.nt {
+  background: var(--yel);
+  color: #2b2a10;
+}
+tr.nt td {
+  background: color-mix(in srgb, var(--yel) 12%, transparent);
+}
+.uji-notif.warn {
+  background: color-mix(in srgb, var(--yel) 24%, transparent);
+  color: var(--ink);
+}
