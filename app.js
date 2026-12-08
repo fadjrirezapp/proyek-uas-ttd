@@ -11,9 +11,14 @@ const SUPABASE_KEY = "sb_publishable_lw99KGZbsiVnm41S5aHm3Q_6NwFTkBY";
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const LOKASI = "Kampus Untirta"; // monitoring khusus Kampus Untirta
+// Kategori ketiga: sampah di luar organik/non-organik, atau yang tidak dikenali model.
+// Disimpan di kolom kategori_terdeteksi (tanpa perubahan tabel), dengan salah = false.
+const BELUM = "belum-terlatih";
+const belum = (r) => r.kategori_terdeteksi === BELUM;
+const statusDari = (r) => (belum(r) ? "belum" : r.salah ? "salah" : "benar");
 let rows = [], // kejadian dari sensor (terbaru di atas)
   logged = false, // true kalau admin sudah login
-  filt = "Semua", // Semua | Salah buang | Benar
+  filt = "Semua", // Semua | Salah buang | Benar | Belum terlatih
   firstLoad = true,
   channel = null,
   poll = null;
@@ -61,11 +66,13 @@ async function muat() {
   data.forEach((r) => knownIds.add(r.id));
   firstLoad = false;
   rows = data;
-  const s = baru.find((r) => r.salah);
+  const s = baru.find((r) => r.salah),
+    b = baru.find(belum);
   if (s)
     toast(
       `Salah buang di ${s.tong_id}: sampah ${s.kategori_terdeteksi} masuk tong ${s.kategori_tong}`,
     );
+  else if (b) toast(`Sampah belum terlatih masuk ${b.tong_id}: perlu dicek admin`);
   $("#upd").textContent = "Diperbarui " + new Date().toLocaleTimeString("id-ID");
   monitor();
 }
@@ -153,12 +160,12 @@ function render() {
 
 function monitor() {
   const salah = rows.filter((r) => r.salah).length,
-    pct = rows.length
-      ? Math.round(((rows.length - salah) / rows.length) * 100) + "%"
-      : "-";
+    tak = rows.filter(belum).length,
+    terklas = rows.length - tak, // yang berhasil diklasifikasi organik/non-organik
+    pct = terklas ? Math.round(((terklas - salah) / terklas) * 100) + "%" : "-";
   setHTML(
     "#astats",
-    `<div class="stat"><b data-n="${rows.length}">${rp(rows.length)}</b><span>total kejadian</span></div><div class="stat"><b data-n="${salah}">${rp(salah)}</b><span>salah buang</span></div><div class="stat"><b>${pct}</b><span>dibuang dengan benar</span></div>`,
+    `<div class="stat"><b data-n="${rows.length}">${rp(rows.length)}</b><span>total kejadian</span></div><div class="stat"><b data-n="${salah}">${rp(salah)}</b><span>salah buang</span></div><div class="stat"><b data-n="${tak}">${rp(tak)}</b><span>belum terlatih</span></div><div class="stat"><b>${pct}</b><span>dibuang dengan benar</span></div>`,
   );
 
   // ringkasan per tong
@@ -168,9 +175,11 @@ function monitor() {
       kat: r.kategori_tong,
       n: 0,
       s: 0,
+      b: 0,
     });
     g.n++;
     if (r.salah) g.s++;
+    if (belum(r)) g.b++;
   });
   const T = Object.entries(G).sort(
     (a, b) => b[1].s - a[1].s || b[1].n - a[1].n,
@@ -180,7 +189,7 @@ function monitor() {
       "#pertong",
       T.map(
         ([id, g]) =>
-          `<div class="rw" style="grid-template-columns:minmax(120px,170px) 1fr auto"><b>${esc(id)}<small>tong ${esc(g.kat)}</small></b><div class="bar"><i class="bd" data-w="${Math.round((g.s / g.n) * 100)}"></i></div><div>${g.s} salah / ${g.n}</div></div>`,
+          `<div class="rw" style="grid-template-columns:minmax(120px,170px) 1fr auto"><b>${esc(id)}<small>tong ${esc(g.kat)}</small></b><div class="bar"><i class="bd" data-w="${Math.round((g.s / g.n) * 100)}"></i></div><div>${g.s} salah / ${g.n}${g.b ? " · " + g.b + " belum terlatih" : ""}</div></div>`,
       ).join(""),
     )
   )
@@ -196,7 +205,7 @@ function monitor() {
   if (
     setHTML(
       "#chips",
-      ["Semua", "Salah buang", "Benar"]
+      ["Semua", "Salah buang", "Benar", "Belum terlatih"]
         .map(
           (l) =>
             `<button class="${l === filt ? "on" : ""}" data-l="${l}">${l}</button>`,
@@ -216,12 +225,18 @@ function monitor() {
 
   // tabel
   const L = rows.filter((r) =>
-    filt === "Semua" ? true : filt === "Salah buang" ? r.salah : !r.salah,
+    filt === "Semua"
+      ? true
+      : filt === "Salah buang"
+        ? statusDari(r) === "salah"
+        : filt === "Benar"
+          ? statusDari(r) === "benar"
+          : statusDari(r) === "belum",
   );
   const html = L.length
     ? L.map(
         (r) =>
-          `<tr class="${r.salah ? "bad" : ""}"><td>${fmt(r.waktu)}</td><td>${esc(r.tong_id)}</td><td>${esc(r.kategori_tong)}</td><td>${esc(r.kategori_terdeteksi)}</td><td><span class="pill ${r.salah ? "no" : "ok"}">${r.salah ? "Salah tong" : "Benar"}</span></td><td>${r.pembuang ? esc(r.pembuang) : "Anonim"}</td><td><button data-d="${r.id}" aria-label="Hapus">Hapus</button></td></tr>`,
+          `<tr class="${{ salah: "bad", belum: "nt", benar: "" }[statusDari(r)]}"><td>${fmt(r.waktu)}</td><td>${esc(r.tong_id)}</td><td>${esc(r.kategori_tong)}</td><td>${belum(r) ? "belum terlatih" : esc(r.kategori_terdeteksi)}</td><td><span class="pill ${{ salah: "no", belum: "nt", benar: "ok" }[statusDari(r)]}">${{ salah: "Salah tong", belum: "Belum terlatih", benar: "Benar" }[statusDari(r)]}</span></td><td>${r.pembuang ? esc(r.pembuang) : "Anonim"}</td><td><button data-d="${r.id}" aria-label="Hapus">Hapus</button></td></tr>`,
       ).join("")
     : '<tr><td colspan="7" class="empty">Belum ada kejadian. Jalankan simulasi Wokwi untuk mengirim data sensor.</td></tr>';
   if (setHTML("#tb", html))
@@ -255,7 +270,7 @@ $("#csv").onclick = () => {
           r.tong_id,
           r.kategori_tong,
           r.kategori_terdeteksi,
-          r.salah ? "salah" : "benar",
+          ({ salah: "salah", belum: "belum-terlatih", benar: "benar" })[statusDari(r)],
           r.pembuang || "anonim",
         ]
           .map(q)
@@ -299,6 +314,7 @@ document.addEventListener("pointerdown", (e) => {
 const tips = [
   "Sampah organik masuk tong organik, sisanya ke non-organik.",
   "Sensor akan berbunyi kalau sampah salah tong.",
+  "Sampah di luar organik dan non-organik dicatat sebagai belum terlatih.",
   "Bilas botol plastik sebelum dibuang.",
   "Kardus bekas bisa didaur ulang.",
 ];
@@ -375,7 +391,7 @@ document.querySelectorAll(".fl").forEach(
 
 // (1) Link model Teachable Machine (Export Model > TensorFlow.js > Upload).
 //     Contoh: "https://teachablemachine.withgoogle.com/models/AbCdEf123/"
-const MODEL_URL = "https://teachablemachine.withgoogle.com/models/86qGaCsNK/";
+const MODEL_URL = "TEMPEL_LINK_MODEL_DI_SINI";
 
 // (2) Daftar tong. "id" HARUS sama dengan TONG_ID di sketch Wokwi.
 const TONG = [
@@ -438,12 +454,14 @@ function mqStatus(ok) {
 }
 
 // "Organik" -> organik, "Non-organik"/"Anorganik" -> non-organik, lainnya -> bukan
-// Mengenali nama kelas dalam bahasa Indonesia maupun Inggris:
-// "Organik" / "organic" -> organik; "Non-organik" / "non organic" / "Anorganik" / "inorganic" -> non-organik
-// "Bukan sampah" -> bukan; selain itu -> tidak-dikenal
+// Mengenali nama kelas Teachable Machine (Indonesia maupun Inggris):
+//   "Organik" / "organic"                                    -> organik
+//   "Non-organik" / "non organic" / "Anorganik" / "inorganic" -> non-organik
+//   "Belum terlatih" / "Tidak dikenal" / "Lainnya" / "Bukan sampah" / "unknown" -> belum-terlatih
+//   selain itu (nama kelas salah)                            -> tidak-dikenal
 function kategoriDariLabel(label) {
   const l = String(label).toLowerCase().replace(/[^a-z]/g, "");
-  if (l.includes("bukan") || l.includes("background")) return "bukan";
+  if (/belum|terlatih|tidakdikenal|unknown|lain|other|bukan|background/.test(l)) return BELUM;
   if (/^(non|an|in)org/.test(l)) return "non-organik";
   if (/^org|organi[ck]/.test(l)) return "organik";
   return "tidak-dikenal";
@@ -540,21 +558,29 @@ $("#ujiFoto").onchange = async (e) => {
   }
   ujiStatus("Mengklasifikasi...");
   const preds = (await ujiModel.predict(img)).sort((a, b) => b.probability - a.probability);
-  const top = preds[0];
-  ujiHasil = { kategori: kategoriDariLabel(top.className), prob: top.probability };
-  const pct = Math.round(top.probability * 100);
-  const sampah = ujiHasil.kategori === "organik" || ujiHasil.kategori === "non-organik";
-  const valid = sampah && ujiHasil.prob >= BATAS_YAKIN;
-  const pesanGagal =
-    ujiHasil.kategori === "tidak-dikenal"
-      ? `Label model "${top.className}" tidak dikenali. Ganti nama kelas di Teachable Machine jadi Organik / Non-organik.`
-      : ujiHasil.kategori === "bukan"
-        ? `Terdeteksi bukan sampah (${pct}%). Coba foto ulang.`
-        : `Tidak yakin (${pct}%, minimal ${Math.round(BATAS_YAKIN * 100)}%). Coba foto ulang dengan pencahayaan lebih jelas.`;
+  const top = preds[0],
+    pct = Math.round(top.probability * 100),
+    dikenal = kategoriDariLabel(top.className);
+  let kat = dikenal,
+    judul;
+
+  if (dikenal === "tidak-dikenal") {
+    // nama kelas di Teachable Machine tidak sesuai, bukan salah foto
+    kat = null;
+    judul = `Label model "${top.className}" tidak dikenali. Ganti nama kelas jadi Organik / Non-organik / Belum terlatih.`;
+  } else if (dikenal === BELUM) {
+    judul = `SAMPAH BELUM TERLATIH: model menilai sampah ini di luar kategori organik dan non-organik (${pct}%).`;
+  } else if (top.probability < BATAS_YAKIN) {
+    // keyakinan rendah = model tidak mengenali, masuk kategori belum terlatih
+    kat = BELUM;
+    judul = `SAMPAH BELUM TERLATIH: keyakinan model hanya ${pct}% (minimal ${Math.round(BATAS_YAKIN * 100)}%).`;
+  } else {
+    judul = `Terdeteksi: ${kat.toUpperCase()} (${pct}%)`;
+  }
+
+  ujiHasil = kat ? { kategori: kat, prob: top.probability } : null;
   $("#ujiHasil").innerHTML =
-    `<div class="uji-judul">${
-      valid ? "Terdeteksi: " + esc(ujiHasil.kategori.toUpperCase()) + " (" + pct + "%)" : esc(pesanGagal)
-    }</div>` +
+    `<div class="uji-judul">${esc(judul)}</div>` +
     preds
       .map(
         (p) =>
@@ -562,8 +588,7 @@ $("#ujiFoto").onchange = async (e) => {
       )
       .join("");
   $("#ujiHasil").hidden = false;
-  if (!valid) ujiHasil = null;
-  $("#ujiKirim").disabled = !valid;
+  $("#ujiKirim").disabled = !ujiHasil;
   ujiStatus("Model AI siap.");
 };
 
@@ -587,7 +612,8 @@ $("#ujiKirim").onclick = async () => {
     return tampil("bad", "ID pembuang harus 4-8 digit angka, atau kosongkan.");
 
   const t = TONG[ujiTong],
-    salah = ujiHasil.kategori !== t.kategori;
+    tak = ujiHasil.kategori === BELUM,
+    salah = !tak && ujiHasil.kategori !== t.kategori; // belum terlatih bukan "salah tong"
   $("#ujiKirim").disabled = true;
 
   // 1) simpan ke Supabase (sama seperti yang nanti dilakukan sensor IoT asli)
@@ -609,11 +635,13 @@ $("#ujiKirim").onclick = async () => {
     wokwi = "alarm ke Wokwi GAGAL (" + e.message + ")";
   }
 
-  const hasil = salah
-    ? `SALAH TONG: sampah ${ujiHasil.kategori} masuk tong ${t.kategori}.`
-    : `Benar: sampah ${ujiHasil.kategori} masuk tong ${t.kategori}.`;
+  const hasil = tak
+    ? `SAMPAH BELUM TERLATIH: model belum mengenali sampah ini (dibuang ke tong ${t.kategori}). Perlu dicek admin.`
+    : salah
+      ? `SALAH TONG: sampah ${ujiHasil.kategori} masuk tong ${t.kategori}.`
+      : `Benar: sampah ${ujiHasil.kategori} masuk tong ${t.kategori}.`;
   tampil(
-    error || wokwi.includes("GAGAL") ? "bad" : salah ? "bad" : "ok",
+    error || wokwi.includes("GAGAL") ? "bad" : tak ? "warn" : salah ? "bad" : "ok",
     `${hasil} ${error ? "Gagal menyimpan ke Supabase: " + error.message + "." : "Tersimpan ke Supabase."} ${wokwi[0].toUpperCase() + wokwi.slice(1)}.`,
   );
 
